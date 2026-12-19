@@ -1,0 +1,226 @@
+# QuantumSky_Lab FCP – Independent QA and Security Review in CI (LAB-07 07.7.2). Factory-owned.
+#
+# [1] prepare  : resolves the PR head SHA and requires pr-hygiene, self-test, ci and config-integrity
+#                to be OPEN (success, from GitHub Actions) for that SHA.
+# [2] assess   : UNTRUSTED. Fresh detached checkout of the candidate SHA, managed settings, preflight,
+#                then `claude -p --agent <role> --settings .claude/profiles/review.json`.
+#                Holds only the model API key and a read-only token. Fails if the deliverable changed.
+# [3] publish  : PUBLISHER. Trusted factory code only. Validates the evidence and commits it to
+#                factory/evidence as ID-QA (one append-only commit), then re-runs the gatekeeper.
+#
+# Started by the Human Owner (Actions → factory-qa → Run workflow) in FCP 0.2.0. Automatic start
+# after the prerequisite checks is a later FCP feature.
+name: factory-qa
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: true
+      role:
+        description: Assessment role
+        type: choice
+        options: [independent-qa, security-reviewer]
+        default: independent-qa
+
+permissions: {}
+
+concurrency:
+  group: factory-qa-${{ inputs.pr }}-${{ inputs.role }}
+  cancel-in-progress: true
+
+env:
+  FACTORY_REPOSITORY: QuangAPL/QuantumSky_Lab
+  CLAUDE_CODE_VERSION: 2.1.353
+  PYYAML: PyYAML==6.0.2
+  PR_NUMBER: ${{ inputs.pr }}
+  ROLE: ${{ inputs.role }}
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    outputs:
+      head_sha: ${{ steps.pr.outputs.head_sha }}
+      base_sha: ${{ steps.pr.outputs.base_sha }}
+      ep_id: ${{ steps.pr.outputs.ep_id }}
+      task_id: ${{ steps.pr.outputs.task_id }}
+      factory_commit: ${{ steps.lock.outputs.commit }}
+    steps:
+      - id: pr
+        name: Resolve the candidate and its identifiers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || { echo "::error::invalid PR number"; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" > "$RUNNER_TEMP/pr.json"
+          python3 - "$RUNNER_TEMP/pr.json" >> "$GITHUB_OUTPUT" <<'PY'
+          import json, re, sys
+          pr = json.load(open(sys.argv[1]))
+          if pr["state"] != "open":
+              sys.exit("pull request is not open")
+          m = re.match(r"^\[(EP-[A-Z0-9]+(?:-[A-Z0-9]+)*-[0-9]{4})\]\[(TASK-[0-9]{4})\]", pr["title"])
+          if not m:
+              sys.exit("title does not carry [EP-ID][TASK-ID]")
+          print("head_sha=" + pr["head"]["sha"])
+          print("base_sha=" + pr["base"]["sha"])
+          print("ep_id=" + m.group(1))
+          print("task_id=" + m.group(2))
+          PY
+      - name: Require the prerequisite checks to be OPEN for the head SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
+        run: |
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/check-runs" > "$RUNNER_TEMP/runs.json"
+          python3 - "$RUNNER_TEMP/runs.json" <<'PY'
+          import json, sys
+          pages = json.load(open(sys.argv[1]))
+          runs = [r for p in pages for r in p.get("check_runs", [])]
+          need = ["factory/pr-hygiene", "factory/self-test", "factory/ci", "factory/config-integrity"]
+          bad = []
+          for name in need:
+              mine = sorted((r for r in runs if r["name"] == name and (r.get("app") or {}).get("slug") == "github-actions"),
+                            key=lambda r: r.get("completed_at") or "", reverse=True)
+              if not mine or mine[0]["conclusion"] != "success":
+                  bad.append("%s=%s" % (name, mine[0]["conclusion"] if mine else "missing"))
+          if bad:
+              sys.exit("prerequisite checks are not OPEN: " + ", ".join(bad))
+          print("prerequisites OPEN")
+          PY
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.pr.outputs.base_sha }}
+          persist-credentials: false
+      - id: lock
+        run: |
+          commit=$(python3 -c "import json;print(json.load(open('.claude/factory.lock'))['source_commit'])")
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::invalid factory.lock"; exit 1; }
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+  assess:
+    # UNTRUSTED: Claude runs the candidate code. Read-only token; the model API key is the only secret.
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
+      EP_ID: ${{ needs.prepare.outputs.ep_id }}
+      TASK_ID: ${{ needs.prepare.outputs.task_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.head_sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.FACTORY_REPOSITORY }}
+          ref: ${{ needs.prepare.outputs.factory_commit }}
+          path: .factory-tools
+          persist-credentials: false
+      - name: Managed settings, Claude Code, preflight (LAB-07 07.6.4)
+        run: |
+          echo ".factory-tools/" >> .git/info/exclude
+          [ "$(git rev-parse HEAD)" = "$HEAD_SHA" ] || { echo "::error::checkout is not the candidate SHA"; exit 1; }
+          git checkout --quiet --detach "$HEAD_SHA"
+          sudo mkdir -p /etc/claude-code
+          sudo cp .factory-tools/factory-config/managed/managed-settings.json /etc/claude-code/managed-settings.json
+          npm install --global --silent "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+          python3 -m pip install --quiet "$PYYAML"
+          python3 .factory-tools/tests/config/preflight.py . --claude
+          claude doctor
+          mkdir -p .evidence-out
+          echo "$HEAD_SHA" > .evidence-out/candidate-sha
+      - name: Assessment by ${{ env.ROLE }}
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          FACTORY_CANDIDATE_SHA: ${{ needs.prepare.outputs.head_sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          out=".evidence-out/evidence/$EP_ID/$HEAD_SHA"
+          if [ "$ROLE" = "independent-qa" ]; then
+            task="Perform the independent QA assessment of $EP_ID $TASK_ID (pull request #$PR_NUMBER) at the candidate SHA $HEAD_SHA, using the qa-assessment and evidence-package skills, against the approved specification linked from the pull request and the acceptance criteria. Write manifest.yaml, qa-verdict.json and artifacts/ to $out/. Set ci_run to $RUN_URL."
+          else
+            task="Perform the security review of $EP_ID $TASK_ID (pull request #$PR_NUMBER) at the candidate SHA $HEAD_SHA using the security-review skill. Write $out/security-review.json and put supporting files only under $out/artifacts/security/."
+          fi
+          # Headless runs cannot answer permission prompts; the agent's own tool list, the deny rules,
+          # and the hooks (HK-01..HK-03, review context) still apply to every call.
+          claude -p --agent "$ROLE" --settings .claude/profiles/review.json \
+            --allowedTools "Bash" "Read" "Grep" "Glob" "Write" -- "$task"
+      - name: The deliverable must be unchanged
+        run: |
+          [ "$(git rev-parse HEAD)" = "$HEAD_SHA" ] || { echo "::error::HEAD moved during the assessment"; exit 1; }
+          changes=$(git status --porcelain --untracked-files=all -- . ':!.evidence-out' ':!.claude/logs')
+          [ -z "$changes" ] || { echo "::error::the assessment modified the deliverable"; echo "$changes"; exit 1; }
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidence-${{ inputs.role }}
+          path: .evidence-out/evidence/
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    # PUBLISHER: trusted code only; the only job holding the ID-QA credential.
+    needs: [prepare, assess]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    env:
+      HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.FACTORY_REPOSITORY }}
+          ref: ${{ needs.prepare.outputs.factory_commit }}
+          path: factory
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: project
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: evidence-${{ inputs.role }}
+          path: ${{ runner.temp }}/out/evidence
+      - id: qa
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.QA_APP_ID }}
+          private-key: ${{ secrets.QA_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+      - name: Publish to factory/evidence as ID-QA
+        env:
+          GH_TOKEN: ${{ steps.qa.outputs.token }}
+          SLUG: ${{ steps.qa.outputs.app-slug }}
+        run: |
+          python3 -m pip install --quiet "$PYYAML"
+          expected=$(python3 -c "import json;print(json.load(open('factory/tools/factory-checks/policy.json'))['qa_identity']['name'])")
+          [ "$expected" = "$SLUG[bot]" ] || { echo "::error::QA App $SLUG[bot] is not the policy QA identity $expected"; exit 1; }
+          bot_id=$(gh api "users/${SLUG}%5Bbot%5D" --jq .id)
+          git -C project fetch --quiet origin "+refs/heads/factory/evidence:refs/heads/factory/evidence" || true
+          python3 factory/tools/factory-sync/factory_sync.py publish-evidence project \
+            --run-id "$GITHUB_RUN_ID" --from "$RUNNER_TEMP/out" \
+            --qa-email "${bot_id}+${SLUG}[bot]@users.noreply.github.com"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -C project -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+            push origin refs/heads/factory/evidence:refs/heads/factory/evidence
+      - name: Re-run the gatekeeper for the candidate SHA (07.6.12)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow factory-gatekeeper.yml --commit "$HEAD_SHA" \
+                   --json databaseId --limit 1 --jq '.[0].databaseId')
+          [ -n "$run_id" ] && gh run rerun "$run_id" --repo "$GITHUB_REPOSITORY" || echo "::warning::no gatekeeper run found for $HEAD_SHA"

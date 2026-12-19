@@ -1,0 +1,49 @@
+# LAB-04 states and work item types (LAB-06 H-08). Applied by factory-sync.
+- name: state:INTAKE
+  description: LAB-04 state INTAKE
+- name: state:TRIAGED
+  description: LAB-04 state TRIAGED
+- name: state:READY
+  description: LAB-04 state READY
+- name: state:IN_PROGRESS
+  description: LAB-04 state IN_PROGRESS
+- name: state:BLOCKED
+  description: LAB-04 state BLOCKED
+- name: state:SUBMITTED
+  description: LAB-04 state SUBMITTED
+- name: state:IN_REVIEW
+  description: LAB-04 state IN_REVIEW
+- name: state:REWORK_REQUIRED
+  description: LAB-04 state REWORK_REQUIRED
+- name: state:VERIFIED
+  description: LAB-04 state VERIFIED
+- name: state:PENDING_APPROVAL
+  description: LAB-04 state PENDING_APPROVAL
+- name: state:APPROVED
+  description: LAB-04 state APPROVED
+- name: state:MERGED
+  description: LAB-04 state MERGED
+- name: state:RELEASE_READY
+  description: LAB-04 state RELEASE_READY
+- name: state:DEPLOYING
+  description: LAB-04 state DEPLOYING
+- name: state:DELIVERED
+  description: LAB-04 state DELIVERED
+- name: state:CLOSED
+  description: LAB-04 state CLOSED
+- name: state:CANCELLED
+  description: LAB-04 state CANCELLED
+- name: state:REJECTED
+  description: LAB-04 state REJECTED
+- name: state:ESCALATED
+  description: LAB-04 state ESCALATED
+- name: type:request
+  description: Work item type
+- name: type:ep
+  description: Work item type
+- name: type:task
+  description: Work item type
+- name: type:change-request
+  description: Work item type
+- name: type:defect
+  description: Work item type

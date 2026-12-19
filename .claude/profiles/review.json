@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "deny": [
+      "Edit",
+      "NotebookEdit",
+      "Bash(git commit *)",
+      "Bash(git push *)",
+      "Bash(pip install *)",
+      "Bash(pip3 install *)",
+      "Bash(python -m pip install *)",
+      "Bash(python3 -m pip install *)",
+      "Bash(uv pip *)",
+      "Bash(uv add *)",
+      "Bash(poetry add *)",
+      "Bash(npm install *)",
+      "Bash(npm i *)",
+      "Bash(npm ci*)",
+      "Bash(yarn add *)",
+      "Bash(pnpm add *)",
+      "Bash(pnpm install*)"
+    ]
+  }
+}

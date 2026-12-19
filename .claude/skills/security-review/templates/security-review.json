@@ -1,0 +1,32 @@
+{
+  "ep_id": "EP-<PROJECT>-NNNN",
+  "task_id": "TASK-NNNN",
+  "commit_sha": "<full SHA>",
+  "outcome": "PASS",
+  "gate_decision": "OPEN",
+  "evaluator_role": "security-reviewer",
+  "session_id": "<session id>",
+  "evaluated_at": "<ISO 8601 with offset>",
+  "scans": {
+    "secrets": "<report ref>",
+    "dependencies": "<report ref>",
+    "images": [
+      {
+        "digest": "sha256:<...>",
+        "report": "<ref>",
+        "sbom": "<ref>"
+      }
+    ]
+  },
+  "findings": [
+    {
+      "id": "SEC-001",
+      "severity": "high",
+      "location": "<file:line or digest>",
+      "description": "<...>",
+      "remediation": "<...>",
+      "status": "open"
+    }
+  ],
+  "risk_acceptance_required": false
+}

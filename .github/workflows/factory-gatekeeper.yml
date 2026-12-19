@@ -1,0 +1,198 @@
+# QuantumSky_Lab FCP – gatekeeper workflow (LAB-07 07.6). Factory-owned; do not edit in projects.
+#
+# Untrusted jobs (ci-run, security-scan) execute pull-request code with a read-only token and
+# produce data. The seven required checks are produced only by the "gate" matrix, which runs the
+# trusted factory code pinned by .claude/factory.lock on the BASE branch and reads PR content as data.
+# No path or branch filters: every PR gets a definite conclusion for every check (07.6.3A).
+name: factory-gatekeeper
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: factory-gatekeeper-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  FACTORY_REPOSITORY: QuangAPL/QuantumSky_Lab
+  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+  BASE_SHA: ${{ github.event.pull_request.base.sha }}
+  PYYAML: PyYAML==6.0.2
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      factory_commit: ${{ steps.lock.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.BASE_SHA }}
+          persist-credentials: false
+      - id: lock
+        name: Read the pinned FCP source commit from the base branch
+        run: |
+          commit=$(python3 -c "import json;print(json.load(open('.claude/factory.lock'))['source_commit'])")
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::invalid source_commit in base factory.lock"; exit 1; }
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+  ci-run:
+    # UNTRUSTED: executes pull-request code. Read-only token, no secrets.
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.FACTORY_REPOSITORY }}
+          ref: ${{ needs.prepare.outputs.factory_commit }}
+          path: .factory-tools
+          persist-credentials: false
+      - name: Run the CI jobs declared on the base branch
+        run: |
+          python3 -m pip install --quiet "$PYYAML"
+          git show "$BASE_SHA:.factory/ci.yaml" > "$RUNNER_TEMP/ci.yaml"
+          python3 .factory-tools/tools/factory-checks/run_ci_jobs.py --repo . \
+            --ci-config "$RUNNER_TEMP/ci.yaml" --out "$RUNNER_TEMP/ci-results.json"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-results
+          path: ${{ runner.temp }}/ci-results.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  security-scan:
+    # UNTRUSTED: reads pull-request content and builds images. Read-only token, no secrets.
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.FACTORY_REPOSITORY }}
+          ref: ${{ needs.prepare.outputs.factory_commit }}
+          path: .factory-tools
+          persist-credentials: false
+      - name: Install Trivy and Syft (pinned versions, published checksums verified)
+        env:
+          TRIVY_VERSION: "0.77.0"
+          SYFT_VERSION: "1.58.0"
+        run: |
+          cd "$RUNNER_TEMP"
+          get() { curl -fsSLO --retry 3 "$1"; }
+          t="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          get "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/$t"
+          get "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_checksums.txt"
+          grep " $t\$" "trivy_${TRIVY_VERSION}_checksums.txt" | sha256sum --check --strict -
+          s="syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          get "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/$s"
+          get "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_checksums.txt"
+          grep " $s\$" "syft_${SYFT_VERSION}_checksums.txt" | sha256sum --check --strict -
+          tar -xzf "$t" trivy && tar -xzf "$s" syft
+          sudo install trivy syft /usr/local/bin/
+      - name: Secret, dependency and image scans
+        run: |
+          python3 -m pip install --quiet "$PYYAML" pip-audit==2.10.1
+          mkdir -p "$RUNNER_TEMP/security"
+          python3 .factory-tools/tools/factory-checks/scan_security.py --repo . --base "$BASE_SHA" \
+            --out "$RUNNER_TEMP/security/security-results.json"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: security-results
+          path: ${{ runner.temp }}/security/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  gate:
+    # GATEKEEPER: trusted factory code only. Each matrix job is one required check, named exactly.
+    name: ${{ matrix.check }}
+    needs: [prepare, ci-run, security-scan]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    strategy:
+      fail-fast: false
+      matrix:
+        check:
+          - factory/pr-hygiene
+          - factory/self-test
+          - factory/ci
+          - factory/security
+          - factory/qa-decision
+          - factory/model-validation
+          - factory/config-integrity
+    steps:
+      - name: Fail closed if the FCP pin could not be read
+        if: ${{ needs.prepare.result != 'success' }}
+        run: |
+          echo "::error::BLOCKED – the base branch has no valid .claude/factory.lock"
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.FACTORY_REPOSITORY }}
+          ref: ${{ needs.prepare.outputs.factory_commit }}
+          path: factory
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          path: project
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch the evidence branch (data)
+        run: git -C project fetch --quiet origin "+refs/heads/factory/evidence:refs/heads/factory/evidence" || true
+      - if: ${{ matrix.check == 'factory/ci' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: ci-results
+          path: ${{ runner.temp }}/in
+      - if: ${{ matrix.check == 'factory/security' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: security-results
+          path: ${{ runner.temp }}/in
+      - name: Evaluate ${{ matrix.check }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECK: ${{ matrix.check }}
+          CI_JOB: ${{ needs.ci-run.result }}
+          SEC_JOB: ${{ needs.security-scan.result }}
+        run: |
+          python3 -m pip install --quiet "$PYYAML"
+          python3 factory/tools/factory-checks/pr_context.py --event "$GITHUB_EVENT_PATH" \
+            --repo "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/pr.json" > /dev/null
+          python3 factory/tools/factory-checks/gatekeeper.py "$CHECK" \
+            --repo project --base "$BASE_SHA" --head "$HEAD_SHA" --factory factory \
+            --pr "$RUNNER_TEMP/pr.json" \
+            --ci-results "$RUNNER_TEMP/in/ci-results.json" \
+            --security-results "$RUNNER_TEMP/in/security-results.json" \
+            --job-result "ci-run=$CI_JOB" --job-result "security-scan=$SEC_JOB"

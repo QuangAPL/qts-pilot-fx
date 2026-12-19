@@ -1,0 +1,45 @@
+name: Task (TASK)
+description: One task = one branch = one pull request.
+title: '[EP-<PROJECT>-NNNN][TASK-NNNN] '
+labels:
+- type:task
+- state:READY
+body:
+- type: input
+  id: ep_id
+  attributes:
+    label: EP-ID
+  validations:
+    required: true
+- type: input
+  id: task_id
+  attributes:
+    label: TASK-ID
+    placeholder: TASK-NNNN
+  validations:
+    required: true
+- type: dropdown
+  id: role
+  attributes:
+    label: Assigned role
+    options:
+    - spec-analyst
+    - solution-architect
+    - developer
+    - test-engineer
+    - release-manager
+    - documentation-engineer
+  validations:
+    required: true
+- type: textarea
+  id: acceptance
+  attributes:
+    label: Acceptance criteria covered (AC-n)
+  validations:
+    required: true
+- type: input
+  id: branch
+  attributes:
+    label: Branch (ep-NNNN/task-NNNN-slug)
+  validations:
+    required: false

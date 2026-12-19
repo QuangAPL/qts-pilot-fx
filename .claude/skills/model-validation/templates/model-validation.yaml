@@ -1,0 +1,13 @@
+ep_id: EP-<PROJECT>-NNNN
+commit_sha: <full SHA>
+model: {name: <name>, version: <version>}
+datasets: [{name: <name>, version: <version>, purpose: evaluation}]
+thresholds_approved_by: <GitHub approval reference>
+metrics:
+  - name: FAR
+    value: <measured>
+    threshold: <approved>
+    comparison: "<="
+    result: PASS
+result: PASS          # PASS only if every metric passes
+notes: []
