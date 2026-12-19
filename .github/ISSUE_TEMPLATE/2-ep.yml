@@ -1,0 +1,50 @@
+name: Engineering Package (EP)
+description: Engineering package created by intake (SK-01).
+title: '[EP-<PROJECT>-NNNN] '
+labels:
+- type:ep
+- state:TRIAGED
+body:
+- type: input
+  id: ep_id
+  attributes:
+    label: EP-ID
+    placeholder: EP-<PROJECT>-NNNN
+  validations:
+    required: true
+- type: input
+  id: request
+  attributes:
+    label: Originating request (issue link)
+  validations:
+    required: true
+- type: dropdown
+  id: work_type
+  attributes:
+    label: Work type (LAB-04 §04.5)
+    options:
+    - new feature
+    - enhancement
+    - bug fix
+    - refactoring
+    - security remediation
+    - configuration or documentation change
+    - AI model or decision-logic change
+  validations:
+    required: true
+- type: dropdown
+  id: risk
+  attributes:
+    label: Risk
+    options:
+    - low
+    - medium
+    - high
+  validations:
+    required: true
+- type: textarea
+  id: gates
+  attributes:
+    label: Applicable gates and approval points (with N/A justifications)
+  validations:
+    required: true

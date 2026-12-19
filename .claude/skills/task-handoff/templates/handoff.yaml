@@ -1,0 +1,26 @@
+message_id: MSG-NNNN
+message_type: TASK_ASSIGNMENT
+project_id: <PROJECT>
+ep_id: EP-<PROJECT>-NNNN
+task_id: TASK-NNNN
+deliverable_id: <id or n/a>
+correlation_id: FLOW-NNNN
+sender_role: orchestrator
+recipient_role: developer
+state: READY            # LAB-04 state
+candidate_sha: null     # required for REVIEW_REQUEST
+subject: <short subject>
+context:
+  summary: >
+    <context>
+instruction:
+  action: <action>
+  inputs: []
+  expected_outputs: []
+  constraints: []
+  acceptance_criteria: []
+outstanding_issues: []
+dependencies: []
+expected_next_action: <action>
+priority: MEDIUM
+status: SENT            # SENT -> ACKNOWLEDGED

@@ -1,0 +1,31 @@
+name: Change request (CR)
+description: Change to approved scope, specification, or architecture (SK-04).
+title: '[CR] '
+labels:
+- type:change-request
+- state:INTAKE
+body:
+- type: input
+  id: ep_id
+  attributes:
+    label: EP-ID
+  validations:
+    required: true
+- type: input
+  id: document
+  attributes:
+    label: Affected approved document(s)
+  validations:
+    required: true
+- type: textarea
+  id: change
+  attributes:
+    label: Proposed change and reason
+  validations:
+    required: true
+- type: textarea
+  id: impact
+  attributes:
+    label: Impact (tasks, tests, evidence, security)
+  validations:
+    required: true

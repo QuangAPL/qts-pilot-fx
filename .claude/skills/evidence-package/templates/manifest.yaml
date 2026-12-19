@@ -1,0 +1,16 @@
+ep_id: EP-<PROJECT>-NNNN
+feature_id: FEAT-NNN
+commit_sha: <full SHA>
+ci_run: <URL>
+qa_outcome: PASS
+test_cases:
+  - id: QA-001
+    description: <description>
+    result: PASS
+reproduction_steps: artifacts/repro.md
+screenshots_and_logs: []
+environment: {os: <os>, browser: <browser or n/a>, app_url: <url or image digest>}
+viewports: [{name: desktop, size: 1440x900}, {name: mobile, size: 390x844}]
+test_data: <dataset identifier, no sensitive data>
+known_limitations: []
+untested_scenarios: []

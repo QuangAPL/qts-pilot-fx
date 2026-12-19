@@ -1,0 +1,36 @@
+name: Request (REQ)
+description: New engineering request for intake (S0).
+title: '[REQ] '
+labels:
+- type:request
+- state:INTAKE
+body:
+- type: textarea
+  id: summary
+  attributes:
+    label: What is needed and why
+  validations:
+    required: true
+- type: textarea
+  id: outcome
+  attributes:
+    label: Expected outcome / acceptance in business terms
+  validations:
+    required: true
+- type: textarea
+  id: constraints
+  attributes:
+    label: Constraints, deadlines, data or regulatory notes
+  validations:
+    required: false
+- type: dropdown
+  id: priority
+  attributes:
+    label: Priority
+    options:
+    - low
+    - medium
+    - high
+    - critical
+  validations:
+    required: true

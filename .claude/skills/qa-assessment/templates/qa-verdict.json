@@ -1,0 +1,13 @@
+{
+  "ep_id": "EP-<PROJECT>-NNNN",
+  "task_id": "TASK-NNNN",
+  "commit_sha": "<full SHA>",
+  "outcome": "PASS",
+  "gate_decision": "OPEN",
+  "evaluator_role": "independent-qa",
+  "session_id": "<Claude Code session id>",
+  "evaluated_at": "<ISO 8601 with offset>",
+  "ci_run": "<CI run URL>",
+  "findings": [],
+  "observations": []
+}
