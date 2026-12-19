@@ -1,0 +1,4 @@
+# Governed (CODEOWNERS). Read from the base branch by the gatekeeper.
+security_relevant_paths: ["src/auth/**", "src/api/**", "infra/**", "Dockerfile", "**/Dockerfile", "requirements*.txt", "pyproject.toml"]
+model_change_paths: ["models/**", "features/**", "src/scoring/**", "config/thresholds/**"]
+image_block_severities: [critical, high]

@@ -1,0 +1,5 @@
+# Governed. Paths excluded from the PR size rule (LAB-07 07.5.5).
+*.lock
+package-lock.json
+poetry.lock
+uv.lock

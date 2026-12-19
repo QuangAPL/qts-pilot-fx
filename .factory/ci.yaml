@@ -1,0 +1,11 @@
+# Governed. Jobs run by factory/ci; the job list is read from the base branch.
+jobs:
+  - name: lint
+    command: ruff check .
+  - name: format
+    command: ruff format --check .
+  - name: typecheck
+    command: mypy src
+  - name: unit
+    command: python3 -m pytest -q tests/unit
+required: [lint, format, typecheck, unit]
