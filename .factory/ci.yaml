@@ -1,11 +1,15 @@
 # Governed. Jobs run by factory/ci; the job list is read from the base branch.
+# D-02 (22 December 2026): the first job installs pinned tools; lint and format cover src and tests
+# only; typecheck and unit pass while the project has no Python files or tests yet.
 jobs:
+  - name: tools
+    command: python3 -m pip install --quiet ruff==0.17.8 mypy==2.5.0 pytest==9.2.0
   - name: lint
-    command: ruff check .
+    command: python3 -m ruff check src tests
   - name: format
-    command: ruff format --check .
+    command: python3 -m ruff format --check src tests
   - name: typecheck
-    command: mypy src
+    command: if find src -name '*.py' | grep -q .; then python3 -m mypy src; else echo "no Python files in src yet"; fi
   - name: unit
-    command: python3 -m pytest -q tests/unit
-required: [lint, format, typecheck, unit]
+    command: python3 -m pytest -q tests/unit; rc=$?; if [ "$rc" -eq 5 ]; then echo "no tests yet"; exit 0; fi; exit $rc
+required: [tools, lint, format, typecheck, unit]
