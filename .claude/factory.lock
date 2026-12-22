@@ -1,23 +1,23 @@
 {
-  "fcp_version": "0.2.0",
+  "fcp_version": "0.2.1",
   "source_repository": "QuangAPL/QuantumSky_Lab",
-  "source_commit": "0af70b2bb5387bbdeb7c0602ce573ee0a8773c16",
+  "source_commit": "a77422bf5101353baf7cc2fdb7b0e10a6ddffbfa",
   "files": {
-    ".claude/CLAUDE.factory.md": "c7808f6f137c771a80db23dffc752bfc8e76fc93cefb0fde6e0b77dbfb023731",
+    ".claude/CLAUDE.factory.md": "cf0184b66cd2336cac390bd6e963f6aa403ccf8c85d3f02d0a0564a07a05d78a",
     ".claude/agents/developer.md": "f79d67c496746332f22f2a8a2e1197073c72df00e87f0faf3c3eae11a57b4a6a",
-    ".claude/agents/documentation-engineer.md": "7a837741d4eb5f6696a20e2915001f3e96648fe1fc177e77e6122bcf5c91da00",
+    ".claude/agents/documentation-engineer.md": "7d24455822249a350dcc783854efd866e2b1cc72f66c82d134d61ad2757cf258",
     ".claude/agents/independent-qa.md": "94123ee2a1ceb190de38f2d83a5f76eb5197d0759f4b480dba351dde9b7d6b89",
     ".claude/agents/orchestrator.md": "b137a449a4aca27cd5f00b6dc81372ad04bb22d0f8d8dcc3dc3226f9b73cdccc",
     ".claude/agents/release-manager.md": "00b9b2f1e207d8b6891fbe2ed30ec51eb9fbb71fcfccb3057582ac16d4b74dca",
     ".claude/agents/security-reviewer.md": "a5e309c5b7ec8494db29983f9814ec1d1e83a7d9af8e7bc41ec742e43f2c15c6",
-    ".claude/agents/solution-architect.md": "17af8a351ab23634cd63f0bc0b6b76281055ecb10ce7ab5ef62401704e1c3096",
-    ".claude/agents/spec-analyst.md": "9aa30b35aa26374c19ad07f091c891aa8c340b740448ff1db807c20bd7b17423",
+    ".claude/agents/solution-architect.md": "4fd591750494ac4347e815e7fc73251ee281324eabfd8c9da5ca533a6a85b078",
+    ".claude/agents/spec-analyst.md": "dded9cce80a6c19a1b3edb01855f9f88178d5e37ae578f4dfbdda342b632d494",
     ".claude/agents/test-engineer.md": "a410ecd46f014c7548de26fab69af1d76b3033f835e2c1dc3710e3bc2513dfaf",
     ".claude/hooks/audit_event.py": "e8c3fb11f54fb0b25886133a09606aeb505bc01ccf7a2874a3bd84333fdaffb8",
     ".claude/hooks/deliverable_check.py": "b3117f35dce68854f054ab7e11da0888b4890d528cbcf441e98482803da6b959",
-    ".claude/hooks/factory_common.py": "225b30899e89756cbf72153018f181a1380d28cd08a86de74669558be4b12146",
-    ".claude/hooks/guard_bash.py": "ee368a14d5f23471bf7c6d0069881c59e9cbb8862252c3f7598f60fc6aef95d1",
-    ".claude/hooks/guard_paths.py": "e49a349cb66f4a1473101b658569905164ce3bed0305261bccb7355da3883976",
+    ".claude/hooks/factory_common.py": "898713d7ce9a2db1ae61e571e9735f2475a73804f806f64e4350955aaebb5aa8",
+    ".claude/hooks/guard_bash.py": "f6d5ba97f8a330e097fbf09b142e58168b5f51400eed88590ab73e55382dd1cb",
+    ".claude/hooks/guard_paths.py": "b18d451f8dc7870dfe203263cd3a2a868d67ac88fa42ed761bd8c450db694e6a",
     ".claude/hooks/post_edit_check.py": "505ef3e5817eb1b78768a20ea82a219cda377aaa9ff5a679caa20a6056e6bb99",
     ".claude/hooks/session_guard.py": "f26a253ec63845981484061890ff347ca4524da16f138f98e23117b31eacb79a",
     ".claude/profiles/ci.json": "ab254874cfd2d468e2ebd2063f4f13c72d36776aab41f12fbdf515f42415b761",
@@ -27,7 +27,7 @@
     ".claude/rules/documentation.md": "b5d26c7cec19db08ba82bb3d8513d7fe3c616ffdbebedde88de2509810ace093",
     ".claude/rules/engineering-standards.md": "bd5b407e660d3f59adcd1121a8be7853b00a5b9135316bd765c69d0f096c7f61",
     ".claude/rules/factory.md": "b3381a988ec61245c343de7e377e62b00ceb99bcac3ec348044671e23130c930",
-    ".claude/rules/git-workflow.md": "327bc2ab8b5e5735c76065c166d49cfea269a9a424bb370a0e33b57d60f2dc96",
+    ".claude/rules/git-workflow.md": "9275ce2ebb23f1f17c61e50a9107d912c6b5b8a6a0ccdde2681e1a4c161f1e9e",
     ".claude/rules/quality.md": "c6c8b3ed5d86d379d10534a44205c62eb08f6776b52469dbd9f48e298608100f",
     ".claude/rules/roles.md": "8295a6d68a0a777e396e5bdf17428f650a81b05914cd39b746f652906ceaa90f",
     ".claude/rules/security.md": "506edef87e5c43a3bdfc942b8668ed681783b5d25cc6b043364b28783e4cfaf7",
@@ -69,10 +69,10 @@
     ".github/ISSUE_TEMPLATE/5-defect.yml": "f58c9ad52bdb7e8c1553c3b9de253c204886b6d73ef0849e67d64cc6d60191bf",
     ".github/PULL_REQUEST_TEMPLATE.md": "54bdea0665192aef2a6ce0e3ba2a1acead6a2b45a02061952e6edde40e806d78",
     ".github/labels.yml": "bd40528dcc97b2a8060c4910cec12d831020d5c2af2c3af1744579e8d9659f5f",
-    ".github/workflows/factory-gatekeeper.yml": "7d3395a5b038910ac8c64ef0d34156e24bfdc61694530de90c5ac215ae758c09",
+    ".github/workflows/factory-gatekeeper.yml": "0edd89bdc069d8155bfa4310d7c514c4d0daa6b9072a6f4165ba8d6c170b51f2",
     ".github/workflows/factory-qa.yml": "c701d0549bcff7113122e9e33e13ef535012f00d5e1d86259a0813a6e790f786"
   },
   "generated": {
-    ".claude/settings.json": "504a6615e0fcf9c1fff400a24b7e1889338815ac9381d1ee45cc769f1f495b70"
+    ".claude/settings.json": "9b59fb54fbdf1b90b0bf96ab72c2ed462a044f087fc050f0c65cecc9f6344942"
   }
 }

@@ -9,6 +9,9 @@ name: factory-gatekeeper
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review]
+  # ADR-0004 §2: the Human Owner's review is an input of factory/pr-hygiene for lifecycle documents.
+  pull_request_review:
+    types: [submitted, dismissed]
 
 permissions: {}
 

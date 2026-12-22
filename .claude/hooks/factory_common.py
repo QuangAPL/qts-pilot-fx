@@ -40,8 +40,17 @@ GOVERNED = (
     "docs/governance/**",
 )
 
-# Documents that become governed once marked approved (LAB-06 06.8.3).
-APPROVABLE = ("docs/specs/**", "docs/architecture/**", "docs/adr/**")
+# Documents that become governed once marked approved (LAB-06 06.8.3; Project Charter: ADR-0004).
+APPROVABLE = ("docs/specs/**", "docs/architecture/**", "docs/adr/**", "docs/charter/**")
+
+# Document roles with a restricted Bash allowance (ADR-0004 §3). Each role may commit and push only
+# on the branch classes listed here; everything else in its shell is read-only (guard_bash, HK-02).
+TASK_BRANCH = r"^ep-[0-9]{4}/task-[0-9]{4}-[a-z0-9-]+$"
+DOC_ROLE_BRANCHES = {
+    "spec-analyst": (r"^ep-[0-9]{4}/spec-[a-z0-9-]+$",),
+    "solution-architect": (r"^ep-[0-9]{4}/arch-[a-z0-9-]+$",),
+    "documentation-engineer": (r"^charter/[a-z0-9-]+$", TASK_BRANCH),
+}
 
 # Write-scope matrix (LAB-06 06.4.3). Each entry: (allow globs, deny globs).
 WRITE_SCOPE = {
@@ -61,10 +70,66 @@ WRITE_SCOPE = {
 
 PROTECTED_BRANCHES = ("main", "master", "factory/evidence")
 
-APPROVED_STATUS = re.compile(
-    r"^\s*(status\s*:\s*approved\b|\|\s*status\s*\|\s*approved\b)",
-    re.IGNORECASE | re.MULTILINE,
-)
+
+
+# Canonical front matter (SEC-FCP-0.2.1 V-01). A lifecycle document's status is read ONLY from
+# front matter in this narrow form, so no YAML feature (quotes, escapes, anchors, tags, block
+# scalars, comments, merge keys, flow style) can produce a status. The same definition is in
+# factory-config/.claude/hooks/factory_common.py (HK-03) and tools/factory-checks/fcheck/common.py
+# (gatekeeper); keep them identical.
+CANON_KEY = re.compile(r"^([a-z][a-z0-9_]*):(?: (.*))?$")
+CANON_EXTRA = set(" ._,()/+<>=-\u2013\u2014@&")  # besides letters and digits; – and — are common in titles
+
+
+def _canon_value_ok(v):
+    """A YAML plain scalar that every YAML reader takes literally: starts with a letter, digit or '(',
+    then letters, digits (any script) and a few punctuation marks; no quotes, backslash, '#', ':',
+    control or line-separator characters (SEC-FCP-0.2.1 V-01; CT-21L usability)."""
+    if not v:
+        return True
+    if not (v[0].isalnum() or v[0] == "("):
+        return False
+    return all(c.isalnum() or c in CANON_EXTRA for c in v) and not v.endswith(" ")
+
+
+def canonical_problem(text):
+    """None if the front matter is canonical with a lower-case word as status, else the reason."""
+    if not isinstance(text, str) or not text.startswith("---\n"):
+        return "the text must start with a line '---'"
+    keys = {}
+    for n, line in enumerate(text.split("\n")[1:42], start=2):
+        if line == "---":
+            status = keys.get("status")
+            if status is None:
+                return "the front matter has no 'status:' line"
+            if not re.match(r"^[a-z]+$", status):
+                return "line 'status: %s' must be one lower-case word, e.g. 'status: draft'" % status
+            return None
+        m = CANON_KEY.match(line)
+        if not m:
+            return "line %d %r is not 'key: value' (lower-case key, one space after ':')" % (n, line[:60])
+        if m.group(1) in keys:
+            return "line %d repeats the key %r" % (n, m.group(1))
+        if not _canon_value_ok(m.group(2) or ""):
+            return ("line %d %r: values are plain text: start with a letter or digit; no quotes, ':', '#', "
+                    "or backslash" % (n, line[:60]))
+        keys[m.group(1)] = m.group(2) or ""
+    return "no closing '---' line within 40 lines"
+
+
+def canonical_status(text):
+    """The lower-case status of a document whose front matter is canonical, else None.
+    Canonical: the text starts with '---\\n'; then up to 40 lines 'key: value' (lower-case key,
+    plain value, unique keys) until a line '---'; one 'status' key whose value is a lower-case
+    word; no carriage returns or BOM."""
+    if canonical_problem(text) is not None:
+        return None
+    for line in text.split("\n")[1:42]:
+        if line == "---":
+            break
+        if line.startswith("status: "):
+            return line[len("status: "):]
+    return None
 
 
 # ---------------------------------------------------------------- input / output
@@ -104,6 +169,15 @@ def allow(data=None, event="PreToolUse", tool_name=None):
 
 
 # ---------------------------------------------------------------- git helpers
+
+def git_raw(args, cwd):
+    """Like git() but the output is not stripped (for -z listings). None on failure."""
+    try:
+        out = subprocess.run(["git"] + list(args), cwd=cwd, capture_output=True, text=True, timeout=10)
+    except Exception:
+        return None
+    return out.stdout if out.returncode == 0 else None
+
 
 def git(args, cwd):
     try:
@@ -152,7 +226,9 @@ def rel_path(path, root):
 
 
 def match(rel, pattern):
-    """Glob match where a trailing '/**' covers the directory and everything below."""
+    """Glob match where a trailing '/**' covers the directory and everything below.
+    Case-insensitive: macOS file systems are, so docs/GOVERNANCE is docs/governance (SEC-FCP-0.2.1 U-01)."""
+    rel, pattern = rel.casefold(), pattern.casefold()
     if pattern.endswith("/**"):
         base = pattern[:-3]
         return rel == base or rel.startswith(base + "/")
@@ -163,20 +239,57 @@ def match_any(rel, patterns):
     return any(match(rel, p) for p in patterns)
 
 
+GIT_CONTROL = (".git", ".gitattributes", ".gitmodules")
+AGENT_CONTROL_DIRS = (".claude", ".github")
+AGENT_CONTROL_NAMES = ("claude.md", "claude.local.md", "agents.md", ".mcp.json", "codeowners")
+
+
 def is_governed(rel):
+    """Governed paths, plus at any depth: Git control files (a .gitattributes can re-encode or filter
+    what is committed, SEC-FCP-0.2.1 V-02), .claude/.github folders and agent instruction files that
+    Claude Code or GitHub would load (Z-01, Z-02, Z-03)."""
+    parts = rel.casefold().split("/")
+    if any(x in GIT_CONTROL or x in AGENT_CONTROL_DIRS for x in parts):
+        return True
+    if parts and parts[-1] in AGENT_CONTROL_NAMES:
+        return True
     return match_any(rel, GOVERNED)
 
 
-def is_approved_document(rel, root, new_content=None):
+def approvable_violation(rel, root, result):
+    """For a write to an approvable document: None if allowed, else the reason. The existing file
+    must be a canonical draft (not approved, not unreadable), and the resulting text must be a
+    canonical document whose status is not 'approved' (SEC-FCP-0.2.1 U-02, V-01, V-04, V-08)."""
     if not match_any(rel, APPROVABLE):
-        return False
-    if new_content and APPROVED_STATUS.search(new_content):
-        return True
+        return None
     try:
-        with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as fh:
-            return bool(APPROVED_STATUS.search(fh.read(20000)))
-    except OSError:
-        return False
+        with open(os.path.join(root, rel), encoding="utf-8", errors="strict", newline="") as fh:
+            current = fh.read()
+    except FileNotFoundError:
+        current = None
+    except (OSError, UnicodeDecodeError):
+        return "its current content cannot be read as UTF-8 text"
+    if current:
+        status = canonical_status(current)
+        if status is None:
+            return "its front matter is not in the canonical form, so its status cannot be verified"
+        if status == "approved":
+            return "it is approved; approved documents change only through a change request (SK-04)"
+    if result is None:
+        return "the result of the edit cannot be determined exactly"
+    problem = canonical_problem(result)
+    if problem:
+        return ("its front matter is not canonical: %s. Use '---', 'status: draft', other 'key: value' lines "
+                "with plain values, '---'" % problem)
+    status = canonical_status(result)
+    if status == "approved":
+        return "only the Human Owner sets 'status: approved' (AP-1, AP-2)"
+    return None
+
+
+def doc_branch_allowed(role, branch):
+    """True if a document role may commit or push on this branch (ADR-0004 §3)."""
+    return bool(branch) and any(re.match(p, branch) for p in DOC_ROLE_BRANCHES.get(role, ()))
 
 
 def in_write_scope(role, rel):

@@ -1,4 +1,4 @@
-# QuantumSky_Lab Factory Instructions (FCP 0.2.0)
+# QuantumSky_Lab Factory Instructions (FCP 0.2.1)
 
 This project is built in the **QuantumSky_Lab** AI software factory. These factory instructions come from the Factory Configuration Package (FCP), are pinned in `.claude/factory.lock`, and must not be edited in the project. Factory rules prevail over project rules; a project may strengthen them, never weaken them.
 

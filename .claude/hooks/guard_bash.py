@@ -10,9 +10,18 @@ independent-qa / security-reviewer additionally: block mutating Git commands
 (commit, push, reset, checkout other than the candidate SHA, ...), package
 installs, and shell writes outside .evidence-out/.
 
+spec-analyst / solution-architect / documentation-engineer (ADR-0004 §3): a
+strict grammar (SEC-FCP-0.2.1). One plain command, no shell syntax ($, backtick, backslash, !
+anywhere; newline only inside quotes; ; & | < > ( ) { } * ? [ ] ~ # = outside quotes), no paths
+outside the project, no secret files; every program, git/gh subcommand, and
+option on an allowlist: read-only inspection; branch creation, add, commit -m,
+and push of the current branch only on the role's own branch class; gh issue
+view/list/comment and gh pr create/view/list/checks/status/diff.
+
 This is command-text analysis: a strong first barrier, not a guarantee.
 LAB-07 (identities, rulesets, required checks) is the backstop.
 """
+import fnmatch
 import os
 import re
 import shlex
@@ -47,6 +56,7 @@ WRITE_LAST_ARG = {"cp", "mv", "install", "rsync"}
 SAFE_ENV_SUFFIXES = (".example", ".sample", ".template", ".dist")
 REVIEW_WRITABLE_ABS = ("/tmp/", "/private/tmp/", "/dev/null", "/dev/stdout", "/dev/stderr")
 
+
 PIPE_TO_SHELL = re.compile(
     r"\b(curl|wget|fetch)\b[^\n;&]*\|\s*(sudo\s+)?(env\s+)?((ba|z|da|k)?sh|python[0-9.]*|perl|ruby|node)\b"
 )
@@ -60,6 +70,7 @@ class Ctx:
     def __init__(self, data, role, root):
         self.data, self.role, self.root = data, role, root
         self.review = role in fc.REVIEW_ROLES
+        self.doc = role in fc.DOC_ROLE_BRANCHES
         self.candidate = ""
 
     def deny(self, reason):
@@ -99,18 +110,39 @@ def nonflags(args):
     return [a for a in args if a and not a.startswith("-")]
 
 
+SECRET_EXT = (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".env", ".tfvars", ".ppk")
+SECRET_NAMES = (".env", ".env.local", ".env.production", ".envrc", ".netrc", "id_rsa", "id_dsa", "id_ed25519",
+                "id_ecdsa", "credentials.json", ".pypirc", ".npmrc", ".git-credentials", ".pgpass",
+                "service-account.json", "settings.local.json")
+SECRET_DIRS = ("/secrets/", "/.ssh/", "/.aws/", "/.config/gh/", "/.gnupg/", "/.docker/", "/.kube/", "/.local/")
+
+
 def is_secret_path(tok):
-    t = tok.lstrip("<>").strip("'\"")
+    """Case-insensitive with Unicode case folding (macOS file systems are case-insensitive:
+    .ENV opens .env). SEC-FCP-0.2.1 R-03, T-05."""
+    t = tok.lstrip("<>").strip("'\"").casefold()
     if not t:
         return False
-    base = os.path.basename(t.rstrip("/"))
-    if base == ".env" or (base.startswith(".env.") and not base.endswith(SAFE_ENV_SUFFIXES)):
-        return True
+    if "=" in t and not t.startswith("="):
+        # --body-file=.env, --file=key.pem (S-06)
+        if is_secret_path(t.split("=", 1)[1]):
+            return True
+    if ":" in t and not t.startswith(("http:", "https:")):
+        # git object paths such as HEAD:.env or :secrets/x (R-03)
+        if is_secret_path(t.split(":", 1)[1]):
+            return True
     norm = "/" + t.replace("\\", "/")
-    markers = ("/secrets/", "/.ssh/", "/.aws/", "/.config/gh/", "/.gnupg/")
-    if any(m in norm + "/" for m in markers):
+    if any(m in norm.rstrip("/") + "/" for m in SECRET_DIRS):
+        return True  # checked before the safe suffixes: secrets/a.example is still secret (T-05)
+    parts = [x for x in norm.split("/") if x]
+    if any(x.startswith(".env") for x in parts[:-1]):
+        return True  # .env.d/x (T-05)
+    base = parts[-1] if parts else ""
+    if base.endswith(SAFE_ENV_SUFFIXES):
+        return False
+    if base.startswith(".env") or base.endswith(SECRET_EXT) or base in SECRET_NAMES:
         return True
-    return base in {".netrc", "id_rsa", "id_ed25519", "id_ecdsa", "credentials.json", ".pypirc"}
+    return any(c in t for c in "*?[") and any(fnmatch.fnmatchcase(n, base) for n in SECRET_NAMES)
 
 
 def check_write_target(ctx, target):
@@ -124,9 +156,18 @@ def check_write_target(ctx, target):
         if rel is None or not fc.match(rel, ".evidence-out/**"):
             ctx.deny("review roles may write only to .evidence-out/ (target: %s)" % t)
         return
+    if ctx.doc:
+        if t != "/dev/null":
+            ctx.deny("role '%s' may not write files from the shell (target: %s); use Write/Edit (ADR-0004)"
+                     % (ctx.role, t))
+        return
     rel = fc.rel_path(t, ctx.root)
     if rel is not None and fc.is_governed(rel):
         ctx.deny("shell write to governed path '%s' (LAB-06 06.8.3)" % rel)
+    if rel is not None and fc.match_any(rel, fc.APPROVABLE):
+        # first barrier only; the gatekeeper refuses lifecycle documents in task PRs (SEC-FCP-0.2.1 W-01)
+        ctx.deny("shell write to lifecycle document '%s'; documents change only through Write/Edit by their "
+                 "document role (ADR-0004)" % rel)
 
 
 # ---------------------------------------------------------------- command checks
@@ -233,10 +274,283 @@ def check_gh(ctx, args):
             ctx.deny("'gh api' with request fields (implicit POST) is not permitted for agents")
 
 
+def _git_sub(args):
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in GIT_OPTS_WITH_VALUE:
+            i += 2
+        elif a.startswith("-"):
+            i += 1
+        else:
+            return a, args[i + 1:], args[:i]
+    return None, [], args
+
+
+# ---------------------------------------------------------------- document roles (ADR-0004 §3)
+# Strict grammar (SEC-FCP-0.2.1 S-01 ... S-06): instead of parsing shell and blocking dangerous
+# patterns, a document-role command must be ONE simple command made of plain words and quoted
+# strings, and every program, subcommand, and option must be on an allowlist. Anything else is
+# refused. With the characters below banned, shlex and bash split the command identically.
+
+DOC_ALWAYS_FORBIDDEN = set("$`\\!\r\x00")        # special even inside double quotes
+DOC_UNQUOTED_FORBIDDEN = set(";&|<>(){}*?[]~#=^\t")  # special only outside quotes (^: zsh EXTENDED_GLOB, U-05)
+
+# Document roles read files with the Read, Grep, and Glob tools (governed by the Read deny rules),
+# never from the shell: every shell read program turned out to read more than its arguments
+# (grep -r, diff -N <dir>, grep -e clusters, symlinks; SEC-FCP-0.2.1 R-01, T-01, T-02).
+DOC_GIT_INFO = {
+    # subcommand -> allowed options; no positional arguments, no file contents in the output
+    "status": {"-s", "-b", "-sb", "--short", "--branch", "--porcelain"},
+    "diff": {"--stat", "--cached", "--staged", "--name-only", "--name-status"},
+    "log": {"--oneline", "--decorate", "--graph", "-n"},
+}
+DOC_GIT_ARG = re.compile(r"^[A-Za-z0-9._/-]+$")
+DOC_TEXT_OPTS = {"-m", "--title", "-t", "--body", "-b"}
+DOC_GH_NUMBERED = {("issue", "view"), ("issue", "comment"), ("pr", "view"), ("pr", "checks")}
+DOC_GH_OPTS = {
+    ("issue", "view"): {"--comments"},
+    ("issue", "list"): {"--state", "-s", "--label", "-l", "--limit", "-L"},
+    ("issue", "comment"): {"--body", "-b"},
+    ("pr", "create"): {"--title", "-t", "--body", "-b", "--base", "-B", "--head", "-H", "--draft", "-d"},
+    ("pr", "view"): {"--comments"},
+    ("pr", "list"): {"--state", "-s", "--limit", "-L"},
+    ("pr", "checks"): set(),
+    ("pr", "status"): set(),
+}
+DOC_GH_FLAGS = {"--comments", "--draft", "-d"}  # options without a value
+
+
+def _doc_scan(cmd):
+    """Characters that bash would treat as syntax. Backslash is refused, so quoting is exact:
+    inside '...' nothing is special, inside "..." only $ ` \\ ! are."""
+    bad, state = set(), None
+    for c in cmd:
+        if c in DOC_ALWAYS_FORBIDDEN:
+            bad.add(c)
+        elif state is None:
+            if c == "\n":
+                bad.add(c)  # a newline outside quotes separates commands; inside quotes it is text
+            elif c in ("'", '"'):
+                state = c
+            elif c in DOC_UNQUOTED_FORBIDDEN:
+                bad.add(c)
+        elif c == state:
+            state = None
+    return bad, state
+
+
+def doc_tokens(ctx, cmd):
+    """Parse a document-role command under the strict grammar, or deny."""
+    bad, open_quote = _doc_scan(cmd)
+    if bad:
+        shown = " ".join(repr(c)[1:-1] for c in sorted(bad))
+        ctx.deny("role '%s' may run only one plain command without shell syntax; refused: %s "
+                 "(no pipes, redirects, substitution, variables, globs, or comments; put text in quotes "
+                 "and use several -m options for a commit message) (ADR-0004, SEC-FCP-0.2.1)" % (ctx.role, shown))
+    if open_quote:
+        ctx.deny("command could not be parsed (unbalanced quotes) for role '%s'" % ctx.role)
+    tokens = shlex.split(cmd, comments=False, posix=True)
+    if not tokens:
+        ctx.deny("empty command")
+    text_value = False
+    for t in tokens:
+        if text_value:  # a commit message, title, or body is text, not a path (U-08)
+            text_value = False
+            continue
+        if t in DOC_TEXT_OPTS:
+            text_value = True
+            continue
+        if t.startswith("/") or ".." in t.split("/"):
+            ctx.deny("role '%s' may not refer to paths outside the project (%s)" % (ctx.role, t))
+        if is_secret_path(t):
+            ctx.deny("reading or handling secret files is not permitted (%s)" % t)
+    return tokens
+
+
+def doc_add_path(ctx, arg):
+    """git add: one existing regular file, inside the project, without symlinks, within the role's
+    write scope, not a secret (SEC-FCP-0.2.1 T-04: 'git add .' staged untracked secrets)."""
+    if arg.startswith("-") or not DOC_GIT_ARG.match(arg):
+        ctx.deny("'git add' takes file paths only for role '%s' (refused: %s)" % (ctx.role, arg))
+    full = os.path.join(ctx.root, arg)
+    real = os.path.realpath(full)
+    if os.path.normcase(real) != os.path.normcase(os.path.abspath(full)) or os.path.islink(full):
+        ctx.deny("role '%s' may not add a symbolic link or a path through one (%s)" % (ctx.role, arg))
+    if not real.startswith(ctx.root.rstrip(os.sep) + os.sep):
+        ctx.deny("role '%s' may not add paths outside the project (%s)" % (ctx.role, arg))
+    rel = os.path.relpath(real, ctx.root).replace(os.sep, "/")
+    if not os.path.isfile(real):
+        ctx.deny("'git add' takes existing files, not directories or patterns, for role '%s' (%s)" % (ctx.role, arg))
+    if is_secret_path(rel) or not fc.in_write_scope(ctx.role, rel):
+        ctx.deny("role '%s' may add only files in its own write scope (%s)" % (ctx.role, arg))
+
+
+def doc_non_text(tokens):
+    """The tokens without the values of text options (-m, --title, --body), which are prose (V-06)."""
+    out, skip = [], False
+    for t in tokens:
+        if skip:
+            skip = False
+            continue
+        if t in DOC_TEXT_OPTS:
+            skip = True
+            continue
+        out.append(t)
+    return out
+
+
+def _doc_opts(ctx, what, args, allowed, takes_value=()):
+    """Check options against an allowlist; return the non-option arguments. Options in
+    takes_value consume the next token as their value."""
+    rest, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a.startswith("-"):
+            ok = a in allowed if isinstance(allowed, set) else bool(re.match(allowed, a))
+            if not ok:
+                ctx.deny("option '%s' of '%s' is not permitted for role '%s'" % (a, what, ctx.role))
+            if a in takes_value:
+                i += 1
+                if i >= len(args) or args[i].startswith("-"):
+                    ctx.deny("option '%s' of '%s' needs a value that does not start with '-'" % (a, what))
+                if a == "-n" and not re.match(r"^[0-9]+$", args[i]):
+                    ctx.deny("option -n of '%s' takes a number" % what)
+        else:
+            rest.append(a)
+        i += 1
+    return rest
+
+
+def check_doc_strict(ctx, tokens):
+    prog, args = tokens[0], tokens[1:]
+    if prog == "git":
+        if not args or args[0].startswith("-"):
+            ctx.deny("git global options are not permitted for role '%s'" % ctx.role)
+        sub, rest = args[0], args[1:]
+        branch = fc.current_branch(ctx.root)
+        if sub in DOC_GIT_INFO:
+            pos = _doc_opts(ctx, "git " + sub, rest, DOC_GIT_INFO[sub], takes_value=("-n",))
+            if pos:
+                ctx.deny("'git %s' takes no paths or revisions for role '%s'; read files with the Read tool"
+                         % (sub, ctx.role))
+            return
+        if sub == "branch":
+            if all(a in ("--show-current", "--list", "-v", "-vv") for a in rest):
+                return
+            ctx.deny("'git branch %s' is not permitted; create branches with 'git switch -c'" % " ".join(rest))
+        if sub == "switch":
+            if len(rest) == 2 and rest[0] in ("-c", "--create"):
+                target = rest[1]
+                exists = any(fc.git(["rev-parse", "--verify", "--quiet", r + target], ctx.root)
+                             for r in ("refs/heads/", "refs/remotes/origin/"))
+                if exists:
+                    ctx.deny("branch '%s' already exists; role '%s' may only create a new branch from the "
+                             "current commit (SEC-FCP-0.2.1 T-03)" % (target, ctx.role))
+            elif rest == ["main"]:
+                return
+            elif len(rest) == 1 and not rest[0].startswith("-"):
+                target = rest[0]
+                if not fc.git(["rev-parse", "--verify", "--quiet", "refs/heads/" + target], ctx.root):
+                    ctx.deny("role '%s' may switch only to its own local branches, not to '%s' from a remote "
+                             "(SEC-FCP-0.2.1 T-03)" % (ctx.role, target))
+            else:
+                ctx.deny("'git switch %s' is not permitted (use 'git switch -c <branch>')" % " ".join(rest))
+            if not DOC_GIT_ARG.match(target) or not fc.doc_branch_allowed(ctx.role, target):
+                ctx.deny("role '%s' may not use branch '%s' (ADR-0004: %s)"
+                         % (ctx.role, target, " or ".join(fc.DOC_ROLE_BRANCHES[ctx.role])))
+            return
+        if sub in ("add", "commit", "push") and not fc.doc_branch_allowed(ctx.role, branch):
+            ctx.deny("'git %s' on branch '%s' is not permitted for role '%s'; switch to its own branch first"
+                     % (sub, branch or "detached HEAD", ctx.role))
+        if sub == "add":
+            if not rest:
+                ctx.deny("'git add' needs file paths")
+            for a in rest:
+                doc_add_path(ctx, a)
+            return
+        if sub == "commit":
+            if not rest:
+                ctx.deny("'git commit' needs -m messages for role '%s'" % ctx.role)
+            i = 0
+            while i < len(rest):
+                if rest[i] != "-m" or i + 1 >= len(rest):
+                    ctx.deny("'git commit' accepts only -m '<message>' options for role '%s' (refused: %s)"
+                             % (ctx.role, rest[i]))
+                i += 2
+            # Git reads trailers only from the last paragraph: the last -m must be the trailer block,
+            # and it must name this role (CT-21L: separate -m paragraphs lost the Agent-Role trailer).
+            block = [l.strip() for l in rest[-1].strip().split("\n")]
+            roles = [l.split(":", 1)[1].strip() for l in block if l.lower().startswith("agent-role:")]
+            if not all(re.match(r"^[A-Za-z][A-Za-z0-9-]*: \S", l) for l in block) or roles != [ctx.role]:
+                ctx.deny("the last -m must be the trailer block with 'Agent-Role: %s' and only 'Key: value' lines, "
+                         "e.g. git commit -m 'docs: draft spec' -m 'Agent-Role: %s\nEP-ID: EP-XXX-0001' "
+                         "(one -m, lines separated by newlines inside the quotes)" % (ctx.role, ctx.role))
+            raw = fc.git_raw(["diff", "--cached", "--raw", "--no-renames", "--no-ext-diff", "-z"], ctx.root)
+            if raw is None:
+                ctx.deny("could not read the index before the commit (fail closed)")
+            fields = raw.split("\x00")
+            entries = list(zip(fields[0::2], fields[1::2]))  # (":old new sha sha status", path), verbatim (X-01)
+            for meta, path in entries:
+                if not meta:
+                    continue
+                new_mode = meta.split()[1] if len(meta.split()) > 1 else ""
+                if new_mode not in ("100644", "000000"):
+                    ctx.deny("the index holds '%s' with mode %s; role '%s' commits plain files only "
+                             "(SEC-FCP-0.2.1 V-03)" % (path, new_mode or "?", ctx.role))
+                if fc.match_any(path, fc.APPROVABLE) and new_mode == "100644":
+                    staged = fc.git(["show", ":" + path], ctx.root)
+                    if staged is None or fc.canonical_status(staged + "\n") in (None, "approved"):
+                        ctx.deny("the index holds '%s' as an approved or non-canonical document; only the Human "
+                                 "Owner approves (SEC-FCP-0.2.1 W-04)" % path)
+                if fc.is_governed(path) or is_secret_path(path) or not fc.in_write_scope(ctx.role, path):
+                    ctx.deny("the index holds '%s', which role '%s' may not commit; it changes only through its "
+                             "own write scope (SEC-FCP-0.2.1 U-07)" % (path, ctx.role))
+            return
+        if sub == "push":
+            if rest in (["origin", branch], ["-u", "origin", branch], ["--set-upstream", "origin", branch]):
+                merge = fc.git(["config", "--get", "branch.%s.merge" % branch], ctx.root) or ""
+                if fc.git(["config", "--get-all", "remote.origin.push"], ctx.root) or \
+                        merge not in ("", "refs/heads/" + branch):
+                    ctx.deny("the Git configuration would push '%s' to another branch (%s); refused (U-04)"
+                             % (branch, merge or "remote.origin.push"))
+                return
+            ctx.deny("role '%s' may push only its current branch: 'git push -u origin %s'"
+                     % (ctx.role, branch or "<branch>"))
+        ctx.deny("'git %s' is not permitted for role '%s'" % (sub, ctx.role))
+    if prog == "gh":
+        branch = fc.current_branch(ctx.root)
+        pair = tuple(args[:2])
+        if pair not in DOC_GH_OPTS:
+            ctx.deny("'gh %s' is not permitted for role '%s'" % (" ".join(args[:2]), ctx.role))
+        allowed = DOC_GH_OPTS[pair]
+        value_opts = tuple(o for o in allowed if o not in DOC_GH_FLAGS)
+        pos = _doc_opts(ctx, "gh " + " ".join(pair), args[2:], allowed, takes_value=value_opts)
+        if pair in DOC_GH_NUMBERED:
+            if len(pos) != 1 or not re.match(r"^[0-9]+$", pos[0]):
+                ctx.deny("'gh %s' takes one issue or pull request number of this repository (R-05)" % " ".join(pair))
+        elif pos:
+            ctx.deny("'gh %s' takes no positional arguments for role '%s' (R-05)" % (" ".join(pair), ctx.role))
+        rest = args[2:]
+        for i, o in enumerate(rest[:-1]):
+            if o in ("--head", "-H") and pair == ("pr", "create") and rest[i + 1] != branch:
+                ctx.deny("'gh pr create %s' must name the current branch '%s' (R-05)" % (o, branch))
+            if o in ("--base", "-B") and rest[i + 1] != "main":
+                ctx.deny("'gh pr create %s' must be 'main' (R-05)" % o)
+        return
+    ctx.deny("command '%s' is not permitted for role '%s': only git and gh workflow commands run in the shell; "
+             "read files with the Read, Grep, and Glob tools and write them with Write or Edit "
+             "(ADR-0004, SEC-FCP-0.2.1)" % (prog, ctx.role))
+
+
 def check_segment(ctx, seg, depth=0):
     for target in REDIRECT.findall(seg):
         check_write_target(ctx, target)
-    tokens = strip_prefix(tokenize(seg))
+    check_tokens(ctx, tokenize(seg), depth)
+
+
+def check_tokens(ctx, tokens, depth=0):
+    tokens = strip_prefix(tokens)
     if not tokens:
         return
     for t in tokens:
@@ -308,6 +622,16 @@ def main():
     if GIT_IDENTITY_ENV.search(flat):
         ctx.deny("overriding the Git identity through environment variables is not permitted (D3)")
 
+    if ctx.doc:
+        cwd = data.get("cwd")
+        if not isinstance(cwd, str) or not os.path.isabs(cwd) or os.path.realpath(cwd) != root:
+            ctx.deny("role '%s' runs commands only from the project root (cwd %r; SEC-FCP-0.2.1 U-03)"
+                     % (role, cwd))
+        # Document roles: strict grammar and allowlist (SEC-FCP-0.2.1), then the generic checks.
+        tokens = doc_tokens(ctx, cmd)
+        check_doc_strict(ctx, tokens)
+        check_tokens(ctx, doc_non_text(tokens))
+        sys.exit(0)
     for seg in split_segments(cmd):
         check_segment(ctx, seg)
     sys.exit(0)
